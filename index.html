@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antwort-Cockpit</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef0f2,#15181c);--card:light-dark(#fff,#1f242a);--ink:light-dark(#171a1e,#e8ebee);--acc:light-dark(#0062b8,#62b4ff)}
+body{margin:0 auto;max-width:720px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+article,details{background:var(--card);border-radius:8px;padding:16px;margin:12px 0}
+h2{font-size:1.1rem;margin:0}a{color:var(--acc)}
+textarea,input{box-sizing:border-box;width:100%;font:inherit;padding:8px;margin:6px 0}
+textarea{min-height:180px}
+button{font:inherit;padding:10px 14px;margin:4px 4px 0 0}
+.warn{border-left:4px solid #e0a100;padding-left:8px}
+</style></head><body>
+<h1>Antwort-Cockpit</h1>
+<details id="setup"><summary>Verbindung</summary>
+<input id="repo" placeholder="benutzername/dji-forum-bot">
+<input id="token" type="password" placeholder="GitHub-Token">
+<button id="save">Speichern und laden</button></details>
+<p id="msg" role="status"></p>
+<main id="list"></main>
+<script>
+const $=id=>document.getElementById(id);
+const store={get:k=>localStorage.getItem(k)||"",set:(k,v)=>localStorage.setItem(k,v)};
+$("repo").value=store.get("repo");$("token").value=store.get("token");
+let status={},sha;
+
+async function api(path,opt={}){
+  const r=await fetch(`https://api.github.com/repos/${store.get("repo")}/contents/${path}`,{...opt,cache:"no-store",
+    headers:{Authorization:"Bearer "+store.get("token"),Accept:"application/vnd.github+json"}});
+  if(r.status===404)return null;
+  if(!r.ok)throw Error("GitHub-Fehler "+r.status);
+  return r.json();
+}
+async function read(path,leer){
+  const f=await api(path);
+  if(!f)return[leer];
+  const bytes=Uint8Array.from(atob(f.content.replace(/\n/g,"")),c=>c.charCodeAt(0));
+  return[JSON.parse(new TextDecoder().decode(bytes)),f.sha];
+}
+async function mark(key,state,text){
+  [status,sha]=await read("data/status.json",{});
+  status[key]={status:state,text};
+  let bin="";new TextEncoder().encode(JSON.stringify(status)).forEach(b=>bin+=String.fromCharCode(b));
+  await api("data/status.json",{method:"PUT",body:JSON.stringify({message:"Status",content:btoa(bin),sha})});
+}
+function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+function card(d){
+  const a=el("article","",$("list"));
+  el("h2",d.titel,a);
+  el("p",d.zusammenfassung,a);
+  el("a","Thread öffnen",a).href=d.link;
+  const o=el("p",d.text,el("details","",a));o.parentNode.prepend(Object.assign(document.createElement("summary"),{textContent:"Originalbeitrag"}));
+  if(d.pruefen)el("p","Prüfen: "+d.pruefen,a).className="warn";
+  const t=el("textarea",store.get(d.key)||d.antwort,a);
+  t.oninput=()=>store.set(d.key,t.value);
+  const run=async f=>{try{await f()}catch(e){$("msg").textContent=e.message}};
+  el("button","Kopieren und Thread öffnen",a).onclick=()=>run(async()=>{
+    const c=navigator.clipboard.writeText(t.value);window.open(d.link,"_blank");await c;$("msg").textContent="Kopiert"});
+  for(const [label,state] of [["Als gesendet markieren","gesendet"],["Verwerfen","verworfen"]])
+    el("button",label,a).onclick=()=>run(async()=>{await mark(d.key,state,t.value);a.remove();localStorage.removeItem(d.key)});
+}
+async function load(){
+  if(!store.get("token")){$("setup").open=true;return}
+  try{
+    $("msg").textContent="Lade …";
+    const [drafts]=await read("data/drafts.json",[]);
+    [status,sha]=await read("data/status.json",{});
+    const offen=drafts.filter(d=>!status[d.key]);
+    $("list").textContent="";offen.forEach(card);
+    $("msg").textContent=offen.length?offen.length+" offene Entwürfe":"Keine offenen Entwürfe. Prüfe die Verbindung oder starte den Bot.";
+  }catch(e){$("msg").textContent=e.message;$("setup").open=true}
+}
+$("save").onclick=()=>{store.set("repo",$("repo").value.trim());store.set("token",$("token").value.trim());load()};
+load();
+</script></body></html>
